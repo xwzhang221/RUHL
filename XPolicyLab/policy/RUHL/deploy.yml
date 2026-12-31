@@ -1,0 +1,4 @@
+policy_name: RUHL
+protocol: ws
+eval_batch: true
+action_type: joint

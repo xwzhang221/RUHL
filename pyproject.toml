@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+testpaths = ["XPolicyLab/policy/RUHL"]
+python_files = ["test_w*.py"]
+
+[tool.ruff]
+exclude = ["XPolicyLab/policy/RUHL/deploy.py"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

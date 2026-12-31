@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How far can pure Python go in simulated dual-arm manipulation?</title>
+  <meta name="description" content="Robot-Use Heuristic Learning (RUHL): pure-Python dual-arm manipulation policies on RoboDojo Agent Track with no neural nets at inference time.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="toc" aria-label="Sections">
+    <ul>
+      <li><a href="#introduction" class="active">Introduction</a></li>
+      <li><a href="#workflow">Heuristic learning loop</a></li>
+      <li><a href="#stack">Pure-code inference stack</a></li>
+      <li><a href="#results">Results</a></li>
+      <li><a href="#reproduce">Reproducing RUHL</a></li>
+      <li><a href="#references">References</a></li>
+    </ul>
+  </nav>
+
+  <div class="page">
+    <header class="hero" id="top">
+      <h1>How far can pure Python go in simulated dual-arm manipulation?</h1>
+      <p class="byline">Xingwu Zhang</p>
+      <p class="date">December 30, 2026</p>
+      <p class="header-links">
+        <a href="https://github.com/xwzhang221/RUHL">Code</a>
+        <span class="sep">·</span>
+        <a href="https://github.com/xwzhang221/RUHL/tree/main/harness">Workflow &amp; Prompts</a>
+        <span class="sep">·</span>
+        <a href="#results">Full 46-Task Audit</a>
+      </p>
+
+      <figure class="player" aria-label="Multi-task dual-view RGB rollouts">
+        <div class="player-tabs" role="tablist">
+          <button class="player-tab active" role="tab" aria-selected="true"
+                  data-src="media/hero_charger.mp4"
+                  data-poster="media/posters/hero_charger.jpg"
+                  data-left="Head RGB · plug_in_charger (98.0%)"
+                  data-right="Left Wrist RGB">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M6 3v4M12 3v4M4.5 7h9v2.5a4.5 4.5 0 0 1-9 0V7zM9 14v2.5"/>
+            </svg>
+            Charger
+          </button>
+          <button class="player-tab" role="tab" aria-selected="false"
+                  data-src="media/hero_key.mp4"
+                  data-poster="media/posters/hero_key.jpg"
+                  data-left="Head RGB · insert_key (96.3%)"
+                  data-right="Left Wrist RGB">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <circle cx="6.2" cy="9" r="3.2"/>
+              <path d="M9.4 9H16M13.5 9v2.3M15.5 9v1.8"/>
+            </svg>
+            Keyhole
+          </button>
+          <button class="player-tab" role="tab" aria-selected="false"
+                  data-src="media/hero_xylophone.mp4"
+                  data-poster="media/posters/hero_xylophone.jpg"
+                  data-left="Head RGB · play_Xylophone (96.0%)"
+                  data-right="Left Wrist RGB">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M3 4v10M7 5v8M11 6v6M15 7v4"/>
+            </svg>
+            Xylophone
+          </button>
+          <button class="player-tab" role="tab" aria-selected="false"
+                  data-src="media/hero_general.mp4"
+                  data-poster="media/posters/hero_general.jpg"
+                  data-left="push_T_random (92.0%)"
+                  data-right="fold_clothes (90.4%)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="3" y="3" width="12" height="12" rx="2"/>
+              <path d="M3 9h12M9 3v12"/>
+            </svg>
+            Random &amp; Cloth
+          </button>
+        </div>
+
+        <div class="player-stage">
+          <video src="media/hero_charger.mp4" poster="media/posters/hero_charger.jpg" autoplay muted loop playsinline preload="metadata"></video>
+          <div class="view-tags">
+            <span class="view-tag" data-tag-left>Head RGB · plug_in_charger (98.0%)</span>
+            <span class="view-tag" data-tag-right>Left Wrist RGB</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button class="ctrl-btn" data-play aria-label="Pause"></button>
+          <span class="time-label" data-cur>0:00</span>
+          <input class="scrubber" data-scrub type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek video">
+          <span class="time-label" data-dur>0:00</span>
+          <button class="ctrl-btn" data-speed aria-label="Playback speed">1×</button>
+          <button class="ctrl-btn" data-fs aria-label="Fullscreen">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4v1.5H3.5V6H2zm8-4h4v4h-1.5V3.5H10V2zM2 10h1.5v2.5H6V14H2v-4zm10.5 2.5V10H14v4h-4v-1.5h2.5z"/></svg>
+          </button>
+        </div>
+      </figure>
+      <p class="caption-right">* Official RoboDojo ARX X5 rollouts · Head &amp; wrist RGB only · &lt;1 ms/step on CPU</p>
+
+      <div class="metrics-hero">
+        <p class="metrics-caption">Inference neural-net parameters &amp; RoboDojo Agent Track score</p>
+        <div class="metrics-grid">
+          <div>
+            <div class="metric-val">0 M</div>
+            <div class="metric-sub">Pure Python (&lt;1 ms/step CPU)</div>
+          </div>
+          <div class="metric-mid">at</div>
+          <div>
+            <div class="metric-val">90.66%</div>
+            <div class="metric-sub">RoboDojo Agent Track (46/46 full eval)</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section id="introduction" class="reveal">
+        <h2>Introduction</h2>
+        <p>
+          Most modern manipulation systems rely on large pretrained vision-language-action (VLA) models, human teleoperation datasets, or online VLM planners running token loops at execution time. Inspired by Jiayi Weng's <em>Heuristic Learning</em><a class="cite" href="#ref-1">[1]</a>, we ask a deliberately stripped-down question on the dual-arm <strong>RoboDojo Agent Track</strong><a class="cite" href="#ref-2">[2]</a>: how far can an offline coding agent push pure Python manipulation policies when every neural network is removed at inference time?
+        </p>
+        <p>
+          We explore this setting through <strong>Robot-Use Heuristic Learning (RUHL)</strong>. <strong>At inference time, there are no neural networks, no pretrained models, no 3D object meshes, no simulator ground truth, and no runtime LLM tokens.</strong> Every observation passes through a SHA-256 locked whitelist in <code>deploy.py</code> exposing only three 640×480 RGB cameras (head, left wrist, right wrist), camera intrinsics and extrinsics, dual-arm proprioceptive state, and the natural-language task instruction.
+        </p>
+        <p>
+          Unlike classic Code-as-Policies<a class="cite" href="#ref-3">[3]</a> and recent foundation-model agent pipelines<a class="cite" href="#ref-4">[4]</a><a class="cite" href="#ref-5">[5]</a> that orchestrate pretrained vision detectors, depth estimators, or runtime VLMs, the coding agent here writes the entire perception-to-IK stack from scratch using only <code>NumPy</code>, <code>OpenCV</code>, and <code>SciPy</code>. Once evolved offline, the resulting 33 pure-Python modules execute on CPU in under 1 ms per step.
+        </p>
+      </section>
+
+      <section id="workflow" class="reveal">
+        <h2>Heuristic learning for robotics</h2>
+        <p>
+          Instead of updating neural weights by gradient descent, RUHL treats the codebase itself as the learned parameter space. A frontier coding agent operates inside a two-level closed loop that separates orchestration from isolated, single-module skill synthesis.
+        </p>
+
+        <figure class="diagram-card">
+          <div class="diagram-head">
+            <span class="diagram-hint">Hover or click any stage to inspect its role</span>
+            <button class="diagram-toggle" id="workflow-toggle" type="button">Pause</button>
+          </div>
+          <div class="diagram-canvas-wrap">
+            <canvas id="workflow-canvas" width="708" height="224" aria-label="Interactive animated RUHL two-level closed-loop workflow diagram"></canvas>
+          </div>
+          <div class="diagram-stage-bar">
+            <span id="workflow-stage-desc">Verifies deploy.py SHA-256 and blocks pretrained models, depth channels, and simulator imports.</span>
+            <code id="workflow-stage-cmd">python harness/audit_policy.py</code>
+          </div>
+          <figcaption class="diagram-caption">
+            <strong>Two-level closed-loop evolution.</strong> An outer coordinator triages full-episode failures and spawns parallel <code>git worktree</code> workers with strict single-module ownership and dedicated GPUs. Each worker inspects only public RGB contact sheets and timelines, fixes geometric root causes in pure Python, locks regressions in offline unit tests, and merges only on monotonic score gains.
+          </figcaption>
+        </figure>
+
+        <p>
+          Every simulation launch is gated by <code>harness/audit_policy.py</code>, which verifies the locked <code>deploy.py</code> SHA-256 and blocks any neural-network loader, depth channel, or simulator-internal import. Workers never see simulator <code>env/</code>, <code>task/</code>, or reward code. Instead, <code>harness/live_probe.py</code> packages only public RGB diagnostics: a multi-episode contact sheet, an 8-timestamp three-camera failure timeline, full-resolution 640×480 keyframes, the policy's own log, and official episode scores.
+        </p>
+        <p>
+          Guided by a failure-driven exploration protocol (<code>explore_policy_skill.md</code>), workers contrast failing frames against nearby successes, ask which two distinct physical configurations the code treated as identical, measure pixel or millimeter errors directly in RGB geometry space, and commit only after passing all 353 offline CPU unit tests and verifying zero regression across sibling tasks sharing the same module.
+        </p>
+      </section>
+
+      <section id="stack" class="reveal">
+        <h2>Pure-code inference stack</h2>
+        <p>
+          Writing all four layers directly in plain Python removes both GPU serving overhead and pretrained API drift:
+        </p>
+        <ol>
+          <li><strong>L0 · Kinematics &amp; Control (<code>arm.py</code>, <code>motion.py</code>):</strong> Explicit 6-DoF ARX X5 forward kinematics verified to 0.03 mm, 14-step numerical inverse kinematics (<code>solve_ik()</code>), joint-space interpolation, and bimanual collision-aware handoffs.</li>
+          <li><strong>L1 · Pure-RGB 3D Geometry (<code>eyes.py</code>, <code>vision.py</code>):</strong> Multi-camera calibration alignment, quadratic illumination and adaptive Lab background modeling, contour extraction, and 3D circle and cube projection fitting.</li>
+          <li><strong>L2 · Wrist Stereo &amp; Specialized Perception (<code>plug_key.py</code>, <code>precision_skills.py</code>, <code>digits.py</code>):</strong> Two-view wrist ray triangulation for sub-millimeter insertion, sphere-cone tangent SVD for mallet localization, homography-rectified OCR, and gripper-aperture miss recovery.</li>
+          <li><strong>L3 · Event-Driven Coroutine Policy (<code>policy.py</code>, <code>router.py</code>, 22 skill families):</strong> Python generator state machines executing action chunks with zero vision cost until explicit observation barriers, keeping steady-state CPU latency below 1 ms per step.</li>
+        </ol>
+
+        <div class="code-card" aria-label="Verbatim pure-Python policy excerpts">
+          <div class="code-bar">
+            <div class="code-tabs" role="tablist">
+              <button class="code-tab active" data-code-tab="key">plug_key.py · blade_direction()</button>
+              <button class="code-tab" data-code-tab="mallet">precision_skills.py · _mallet_rays()</button>
+              <button class="code-tab" data-code-tab="ik">arm.py · solve_ik()</button>
+            </div>
+            <button class="copy-btn" data-copy-code type="button">Copy</button>
+          </div>
+
+          <div class="code-pane" data-code-pane="key">
+            <div class="code-meta">
+              <span>Disambiguates narrow key blade from round bow using projected contour spread</span>
+              <span>96.3% on insert_key (50-ep)</span>
+            </div>
+<pre><code><span class="tok-kw">def</span> <span class="tok-fn">blade_direction</span>(c, key):
+    <span class="tok-str">"""Direct the major axis from the round bow toward the narrow blade."""</span>
+    axis = direction(key.jaw + pi / 2)
+    pts = c.xy(key.contour[:, 0], key.h / 2) - key.xy
+    along, across = pts @ axis, pts @ direction(key.jaw)
+    <span class="tok-kw">if</span> np.std(across[along &gt; 0]) &gt; np.std(across[along &lt; 0]):
+        axis = -axis
+    <span class="tok-kw">return</span> axis</code></pre>
+          </div>
+
+          <div class="code-pane" data-code-pane="mallet" hidden>
+            <div class="code-meta">
+              <span>Estimates 3D mallet head center ray via SVD on pixel-ray cone tangents</span>
+              <span>96.0% on play_Xylophone (50-ep)</span>
+            </div>
+<pre><code><span class="tok-kw">def</span> <span class="tok-fn">_mallet_rays</span>(view, *, recover_arc=<span class="tok-kw">False</span>):
+    h, s, v = cv2.split(cv2.cvtColor(view.rgb, cv2.COLOR_RGB2HSV))
+    red = ((h &gt; 157) | (h &lt; 5)) &amp; (s &gt; 100) &amp; (v &gt; 70)
+    <span class="tok-cm"># Tangents to a sphere form a cone; SVD gives its center normal.</span>
+    _, rays = view.unproject_ray(uv)
+    _, _, vt = np.linalg.svd(rays - rays.mean(0), full_matrices=<span class="tok-kw">False</span>)
+    <span class="tok-kw">return</span> vt[-1]</code></pre>
+          </div>
+
+          <div class="code-pane" data-code-pane="ik" hidden>
+            <div class="code-meta">
+              <span>Damped least-squares 6-DoF numerical IK on the explicit ARX X5 kinematic chain</span>
+              <span>&lt;1 ms/step on CPU</span>
+            </div>
+<pre><code><span class="tok-kw">def</span> <span class="tok-fn">solve_ik</span>(robot, target, frame, q=None, iterations=14):
+    <span class="tok-cm"># Analytic geometric Jacobian over the 6 revolute joints of ARX X5.</span>
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range(iterations):
+        links = chain(q, robot)
+        p, r = links[-1]
+        err = np.r_[target - p, 0.5 * sum(np.cross(r[:, k], frame[:, k]) <span class="tok-kw">for</span> k <span class="tok-kw">in</span> range(3))]
+        dq = np.linalg.solve(J.T @ J + damp * np.eye(6), J.T @ err)
+        q = np.clip(q + dq, LOW, HIGH)
+    <span class="tok-kw">return</span> q</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="results" class="reveal">
+        <h2>Results</h2>
+        <p>
+          Using a single 20x weekly coding-agent quota, our released pure-Python policy reaches <strong>90.66%</strong> overall (85.19% full-episode success rate) across all <strong>46/46</strong> completed official Seed-0 RoboDojo Agent Track configurations (1,700 total episodes: 50 episodes per task for Memory, Precision, and Long-Horizon; 25 base + 25 randomized episodes per pair for Generalization), with 29/46 configurations scoring at least 90% and 38/46 at least 80%.
+        </p>
+
+        <div class="scorecard" id="scorecard" aria-label="4-Dimension Official Scoreboard">
+          <div class="scorecard-top">
+            <span class="scorecard-title">RoboDojo Agent Track · 4-Dimension Average</span>
+            <span class="scorecard-meta">Official 46/46 full eval (1,700 eps) · Seed 0 · 1× 20x weekly quota</span>
+          </div>
+          <div class="bar-row is-overall">
+            <span class="bar-label">Overall</span>
+            <div class="bar-track"><div class="bar-fill" data-pct="90.66" style="background:#292925;"></div></div>
+            <span class="bar-val" data-val="90.66">90.66%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label"><span class="bar-dot" style="background:#bc7018;"></span>Memory</span>
+            <div class="bar-track"><div class="bar-fill" data-pct="97.33" style="background:#bc7018;"></div></div>
+            <span class="bar-val" data-val="97.33">97.33%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label"><span class="bar-dot" style="background:#2a609e;"></span>Precision</span>
+            <div class="bar-track"><div class="bar-fill" data-pct="94.91" style="background:#2a609e;"></div></div>
+            <span class="bar-val" data-val="94.91">94.91%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label"><span class="bar-dot" style="background:#217a56;"></span>Long-Horizon</span>
+            <div class="bar-track"><div class="bar-fill" data-pct="85.90" style="background:#217a56;"></div></div>
+            <span class="bar-val" data-val="85.90">85.90%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label"><span class="bar-dot" style="background:#844494;"></span>Generalization</span>
+            <div class="bar-track"><div class="bar-fill" data-pct="84.49" style="background:#844494;"></div></div>
+            <span class="bar-val" data-val="84.49">84.49%</span>
+          </div>
+        </div>
+
+        <figure class="gallery-card" aria-label="Live pure-RGB rollout gallery across all 4 dimensions">
+          <div class="gallery-head">
+            <span class="gallery-title">Live Pure-RGB Rollout Gallery</span>
+            <span class="gallery-sub">Click any tile for full HD replay</span>
+          </div>
+          <div class="demo-grid">
+            <button class="demo-tile" type="button" data-video="media/hero_charger.mp4" data-poster="media/posters/hero_charger.jpg" data-task="plug_in_charger" data-score="98.0% (50-ep)" data-note="Precision · Head + Left Wrist RGB · dual-wrist stereo alignment">
+              <div class="demo-thumb"><img src="media/demos/plug_in_charger.webp" alt="plug_in_charger pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#2a609e;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">plug_in_charger</span><span class="demo-score">98.0%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/hero_key.mp4" data-poster="media/posters/hero_key.jpg" data-task="insert_key" data-score="96.3% (50-ep)" data-note="Precision · Head + Left Wrist RGB · blade disambiguation + stereo servo">
+              <div class="demo-thumb"><img src="media/demos/insert_key.webp" alt="insert_key pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#2a609e;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">insert_key</span><span class="demo-score">96.3%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/press_by_number.mp4" data-poster="media/posters/press_by_number.jpg" data-task="press_by_number" data-score="96.0% (50-ep)" data-note="Memory · homography-rectified OCR without pretrained weights">
+              <div class="demo-thumb"><img src="media/demos/press_by_number.webp" alt="press_by_number pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#bc7018;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">press_by_number</span><span class="demo-score">96.0%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/match_conveyor.mp4" data-poster="media/posters/match_conveyor.jpg" data-task="match_and_pick_from_conveyor" data-score="98.0% (50-ep)" data-note="Memory · dynamic conveyor velocity tracking">
+              <div class="demo-thumb"><img src="media/demos/match_conveyor.webp" alt="match_conveyor pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#bc7018;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">match_conveyor</span><span class="demo-score">98.0%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/make_kong.mp4" data-poster="media/posters/make_kong.jpg" data-task="make_kong" data-score="96.0% (50-ep)" data-note="Long-Horizon · multi-tile Mahjong matching and alignment">
+              <div class="demo-thumb"><img src="media/demos/make_kong.webp" alt="make_kong pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#217a56;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">make_kong</span><span class="demo-score">96.0%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/play_stacking_toy.mp4" data-poster="media/posters/play_stacking_toy.jpg" data-task="play_stacking_toy" data-score="95.2% (50-ep)" data-note="Long-Horizon · sequential ring sorting and peg stacking">
+              <div class="demo-thumb"><img src="media/demos/play_stacking_toy.webp" alt="play_stacking_toy pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#217a56;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">play_stacking_toy</span><span class="demo-score">95.2%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/arrange_largest_random.mp4" data-poster="media/posters/arrange_largest_random.jpg" data-task="arrange_largest_number_random" data-score="100.0% (25-ep)" data-note="Generalization · randomized textures & distractors, pure-code OCR + sorting">
+              <div class="demo-thumb"><img src="media/demos/arrange_largest_random.webp" alt="arrange_largest_random pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#844494;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">arrange_largest</span><span class="demo-score">100%</span></div>
+            </button>
+            <button class="demo-tile" type="button" data-video="media/hero_general.mp4" data-poster="media/posters/hero_general.jpg" data-task="push_T_random &amp; fold_clothes" data-score="92.0% / 90.4% (25-ep)" data-note="Generalization · randomized table non-prehensile pushing and cloth folding">
+              <div class="demo-thumb"><img src="media/demos/push_T_random.webp" alt="push_T_random pure-RGB rollout" loading="lazy"><span class="demo-dim-dot" style="background:#844494;"></span><span class="demo-play-pill"></span></div>
+              <div class="demo-cap"><span class="demo-name">push_T_random</span><span class="demo-score">92.0%</span></div>
+            </button>
+          </div>
+        </figure>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Task (click to replay)</th>
+                <th>Dimension</th>
+                <th class="num">Eval</th>
+                <th class="num">Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><button class="task-play" data-video="media/hero_charger.mp4" data-poster="media/posters/hero_charger.jpg" data-task="plug_in_charger" data-score="98.0% (50-ep)" data-note="Head + Left Wrist RGB · dual-wrist stereo socket alignment">plug_in_charger</button></td>
+                <td>Precision</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/hero_charger.mp4" data-poster="media/posters/hero_charger.jpg" data-task="plug_in_charger" data-score="98.0% (50-ep)">98.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/hero_key.mp4" data-poster="media/posters/hero_key.jpg" data-task="insert_key" data-score="96.3% (50-ep)" data-note="Head + Left Wrist RGB · blade disambiguation + keyhole stereo servo">insert_key</button></td>
+                <td>Precision</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/hero_key.mp4" data-poster="media/posters/hero_key.jpg" data-task="insert_key" data-score="96.3% (50-ep)">96.3%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/hero_xylophone.mp4" data-poster="media/posters/hero_xylophone.jpg" data-task="play_Xylophone" data-score="96.0% (50-ep)" data-note="Head + Left Wrist RGB · sphere-cone SVD mallet localization">play_Xylophone</button></td>
+                <td>Precision</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/hero_xylophone.mp4" data-poster="media/posters/hero_xylophone.jpg" data-task="play_Xylophone" data-score="96.0% (50-ep)">96.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/fasten_screws.mp4" data-poster="media/posters/fasten_screws.jpg" data-task="fasten_screws" data-score="94.4% (50-ep)" data-note="Head RGB rollout · pure-code grasp and rotational assembly">fasten_screws</button></td>
+                <td>Precision</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/fasten_screws.mp4" data-poster="media/posters/fasten_screws.jpg" data-task="fasten_screws" data-score="94.4% (50-ep)">94.4%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/press_by_number.mp4" data-poster="media/posters/press_by_number.jpg" data-task="press_by_number" data-score="96.0% (50-ep)" data-note="Head RGB rollout · homography-rectified OCR without pretrained weights">press_by_number</button></td>
+                <td>Memory</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/press_by_number.mp4" data-poster="media/posters/press_by_number.jpg" data-task="press_by_number" data-score="96.0% (50-ep)">96.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/match_conveyor.mp4" data-poster="media/posters/match_conveyor.jpg" data-task="match_and_pick_from_conveyor" data-score="98.0% (50-ep)" data-note="Head RGB rollout · dynamic conveyor velocity tracking">match_and_pick_from_conveyor</button></td>
+                <td>Memory</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/match_conveyor.mp4" data-poster="media/posters/match_conveyor.jpg" data-task="match_and_pick_from_conveyor" data-score="98.0% (50-ep)">98.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/make_kong.mp4" data-poster="media/posters/make_kong.jpg" data-task="make_kong" data-score="96.0% (50-ep)" data-note="Head RGB rollout · multi-tile Mahjong matching and alignment">make_kong</button></td>
+                <td>Long-Horizon</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/make_kong.mp4" data-poster="media/posters/make_kong.jpg" data-task="make_kong" data-score="96.0% (50-ep)">96.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/play_stacking_toy.mp4" data-poster="media/posters/play_stacking_toy.jpg" data-task="play_stacking_toy" data-score="95.2% (50-ep)" data-note="Head RGB rollout · multi-ring sequential peg stacking">play_stacking_toy</button></td>
+                <td>Long-Horizon</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/play_stacking_toy.mp4" data-poster="media/posters/play_stacking_toy.jpg" data-task="play_stacking_toy" data-score="95.2% (50-ep)">95.2%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/classify_objects.mp4" data-poster="media/posters/classify_objects.jpg" data-task="classify_objects" data-score="92.0% (50-ep)" data-note="Head RGB rollout · multi-object visual category sorting">classify_objects</button></td>
+                <td>Long-Horizon</td>
+                <td class="num">50-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/classify_objects.mp4" data-poster="media/posters/classify_objects.jpg" data-task="classify_objects" data-score="92.0% (50-ep)">92.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/arrange_largest_random.mp4" data-poster="media/posters/arrange_largest_random.jpg" data-task="arrange_largest_number_random" data-score="100.0% (25-ep)" data-note="Head RGB rollout · randomized table & distractors, pure-code OCR + sorting">arrange_largest_number_random</button></td>
+                <td>Generalization</td>
+                <td class="num">25-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/arrange_largest_random.mp4" data-poster="media/posters/arrange_largest_random.jpg" data-task="arrange_largest_number_random" data-score="100.0% (25-ep)">100.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/dolls_random.mp4" data-poster="media/posters/dolls_random.jpg" data-task="sort_nesting_dolls_random" data-score="92.0% (25-ep)" data-note="Head RGB rollout · randomized texture & distractors (base 96.0%, random 92.0%)">sort_nesting_dolls_random</button></td>
+                <td>Generalization</td>
+                <td class="num">25-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/dolls_random.mp4" data-poster="media/posters/dolls_random.jpg" data-task="sort_nesting_dolls_random" data-score="92.0% (25-ep)">92.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/pour_liquid_random.mp4" data-poster="media/posters/pour_liquid_random.jpg" data-task="pour_liquid_into_cup_random" data-score="88.0% (25-ep)" data-note="Head RGB rollout · base 100.0%, random 88.0%">pour_liquid_into_cup_random</button></td>
+                <td>Generalization</td>
+                <td class="num">25-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/pour_liquid_random.mp4" data-poster="media/posters/pour_liquid_random.jpg" data-task="pour_liquid_into_cup_random" data-score="88.0% (25-ep)">88.0%</span></td>
+              </tr>
+              <tr>
+                <td><button class="task-play" data-video="media/stack_blocks_random.mp4" data-poster="media/posters/stack_blocks_random.jpg" data-task="stack_blocks_random" data-score="89.8% (25-ep)" data-note="Head RGB rollout · base 100.0%, random 89.8%">stack_blocks_random</button></td>
+                <td>Generalization</td>
+                <td class="num">25-ep</td>
+                <td class="num"><span class="score-dot" data-video="media/stack_blocks_random.mp4" data-poster="media/posters/stack_blocks_random.jpg" data-task="stack_blocks_random" data-score="89.8% (25-ep)">89.8%</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="audit-details">
+          <summary>Full 46-configuration verified Seed-0 breakdown</summary>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Dimension</th>
+                  <th>Task</th>
+                  <th class="num">Episodes</th>
+                  <th class="num">Mean Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Memory</td><td><code>cover_blocks</code></td><td class="num">50</td><td class="num">100.0%</td></tr>
+                <tr><td>Memory</td><td><code>imitate_sorting_sequence</code></td><td class="num">50</td><td class="num">100.0%</td></tr>
+                <tr><td>Memory</td><td><code>match_and_pick_from_conveyor</code></td><td class="num">50</td><td class="num">98.0%</td></tr>
+                <tr><td>Memory</td><td><code>press_by_number</code></td><td class="num">50</td><td class="num">96.0%</td></tr>
+                <tr><td>Memory</td><td><code>swap_T</code></td><td class="num">50</td><td class="num">96.0%</td></tr>
+                <tr><td>Memory</td><td><code>swap_blocks</code></td><td class="num">50</td><td class="num">94.0%</td></tr>
+                <tr><td>Precision</td><td><code>plug_in_charger</code></td><td class="num">50</td><td class="num">98.0%</td></tr>
+                <tr><td>Precision</td><td><code>insert_tubes</code></td><td class="num">50</td><td class="num">96.4%</td></tr>
+                <tr><td>Precision</td><td><code>insert_key</code></td><td class="num">50</td><td class="num">96.3%</td></tr>
+                <tr><td>Precision</td><td><code>play_Xylophone</code></td><td class="num">50</td><td class="num">96.0%</td></tr>
+                <tr><td>Precision</td><td><code>pour_balls_into_vase</code></td><td class="num">50</td><td class="num">96.0%</td></tr>
+                <tr><td>Precision</td><td><code>fasten_screws</code></td><td class="num">50</td><td class="num">94.4%</td></tr>
+                <tr><td>Precision</td><td><code>build_tower</code></td><td class="num">50</td><td class="num">93.4%</td></tr>
+                <tr><td>Precision</td><td><code>deposit_coin</code></td><td class="num">50</td><td class="num">88.8%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>play_tic_tac_toe</code></td><td class="num">50</td><td class="num">100.0%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>put_bottles_into_dustbin</code></td><td class="num">50</td><td class="num">96.4%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>make_kong</code></td><td class="num">50</td><td class="num">96.0%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>play_stacking_toy</code></td><td class="num">50</td><td class="num">95.2%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>classify_objects</code></td><td class="num">50</td><td class="num">92.0%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>organize_table</code></td><td class="num">50</td><td class="num">82.0%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>fill_pen_holder</code></td><td class="num">50</td><td class="num">71.1%</td></tr>
+                <tr><td>Long-Horizon</td><td><code>fill_egg_holder</code></td><td class="num">50</td><td class="num">54.5%</td></tr>
+                <tr><td>Generalization</td><td><code>arrange_largest_number</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">95.2% / 100.0%</td></tr>
+                <tr><td>Generalization</td><td><code>stack_blocks</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">100.0% / 89.8%</td></tr>
+                <tr><td>Generalization</td><td><code>pack_objects_into_box</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">100.0% / 89.0%</td></tr>
+                <tr><td>Generalization</td><td><code>push_T</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">96.0% / 92.0%</td></tr>
+                <tr><td>Generalization</td><td><code>pour_liquid_into_cup</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">100.0% / 88.0%</td></tr>
+                <tr><td>Generalization</td><td><code>sort_nesting_dolls_by_size</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">96.0% / 92.0%</td></tr>
+                <tr><td>Generalization</td><td><code>fold_clothes</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">90.4% / 85.6%</td></tr>
+                <tr><td>Generalization</td><td><code>store_laptop_and_headphones</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">84.8% / 82.4%</td></tr>
+                <tr><td>Generalization</td><td><code>make_toast</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">93.0% / 70.0%</td></tr>
+                <tr><td>Generalization</td><td><code>stack_bowls</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">62.6% / 88.6%</td></tr>
+                <tr><td>Generalization</td><td><code>sweep_blocks</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">76.0% / 44.0%</td></tr>
+                <tr><td>Generalization</td><td><code>hang_mugs</code> (base / rand)</td><td class="num">25 + 25</td><td class="num">74.4% / 38.0%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <p>
+          Two observations stand out from this run. First, once a coding agent can close the visual feedback loop, pure code proves far stronger for precise manipulation than intuition suggests, reaching 97.33% in Memory and 94.91% in Precision with zero runtime LLM calls. Second, <strong>this 90.66% full-benchmark result reflects a single 20x weekly quota; with more iteration, the ceiling can go even higher.</strong>
+        </p>
+        <p>
+          At the same time, current code-based policies carry clear limitations. Generalization beyond structured task families remains open, and unlike simulation where rollouts are cheap and abundant, real robots operate under strict physical trial and safety budgets, making fast convergence to stable code significantly harder.
+        </p>
+      </section>
+
+      <section id="reproduce" class="reveal">
+        <h2>Reproducing RUHL</h2>
+        <p>
+          The entire pure-Python policy (33 modules, 353 offline CPU unit tests), static compliance auditor, isolated live probe harness, and all coordinator and worker prompts are open-sourced under the MIT License. You can verify the locked <code>deploy.py</code> SHA-256 contract and run the full offline regression suite locally without a GPU:
+        </p>
+
+        <div class="repro-card">
+<pre><code>git clone https://github.com/xwzhang221/RUHL.git
+cd RUHL
+pip install -r requirements.txt
+bash harness/gate_check.sh</code></pre>
+        </div>
+
+        <p>
+          To evolve modules further with any coding agent inside your own RoboDojo environment, spawn an isolated worktree per skill family with <code>bash harness/spawn_worktree.sh &lt;module&gt; &lt;gpu&gt; "&lt;tasks&gt;"</code> and follow the full playbook in <a href="https://github.com/xwzhang221/RUHL/blob/main/docs/workflow.md">docs/workflow.md</a>.
+        </p>
+
+        <div class="prompt-links">
+          <a href="https://github.com/xwzhang221/RUHL/blob/main/harness/coordinator_prompt_template.md">Coordinator Prompt</a>
+          <a href="https://github.com/xwzhang221/RUHL/blob/main/harness/worker_prompt_template.md">Worker Prompt</a>
+          <a href="https://github.com/xwzhang221/RUHL/blob/main/harness/explore_policy_skill.md">Exploration Protocol</a>
+          <a href="https://github.com/xwzhang221/RUHL/blob/main/harness/hardware_and_rules.md">ARX X5 Spec &amp; Rules</a>
+          <a href="https://github.com/xwzhang221/RUHL/tree/main/harness/example_prompts">Example Task Prompts</a>
+        </div>
+      </section>
+
+      <section id="references" class="reveal">
+        <h2>References</h2>
+        <ol class="refs">
+          <li id="ref-1">Jiayi Weng. <a href="https://trinkle23897.github.io/beating-neural-nets/">Beating Neural Nets with Code (Heuristic Learning)</a>. 2026.</li>
+          <li id="ref-2">RoboDojo Team. <a href="https://robodojo-benchmark.com/">RoboDojo: A Unified Benchmark for Generalist Robot Manipulation</a>. 2026.</li>
+          <li id="ref-3">Jacky Liang et al. <a href="https://code-as-policies.github.io/">Code as Policies: Language Model Programs for Embodied Control</a>. ICRA, 2023.</li>
+          <li id="ref-4">Runyu Lu et al. <a href="https://arxiv.org/abs/2607.00272">ASPIRE: Agentic Skill Programming through Iterative Robot Exploration</a>. arXiv:2607.00272, 2026.</li>
+          <li id="ref-5">Jiaheng Hu et al. <a href="https://arxiv.org/abs/2609.38982">SimEX: Simulation-Integrated Robotics AutoResearch</a>. arXiv:2609.38982, 2026.</li>
+        </ol>
+      </section>
+    </main>
+
+    <footer>
+      <a href="#top">Back to top ↑</a>
+      <a href="https://github.com/xwzhang221/RUHL">GitHub</a>
+    </footer>
+  </div>
+
+  <dialog class="replay-modal" id="replay-modal">
+    <div class="modal-head">
+      <div>
+        <span class="modal-title" data-modal-title></span>
+        <span class="modal-sub" data-modal-sub></span>
+      </div>
+      <button class="modal-close" data-modal-close aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <video controls autoplay muted loop playsinline></video>
+    </div>
+    <div class="modal-foot">
+      <span data-modal-note></span>
+      <span>0 Inference NN · Pure Python</span>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
